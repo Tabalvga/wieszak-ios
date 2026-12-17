@@ -63,7 +63,10 @@ final class OlxWebFetcher: NSObject, WKNavigationDelegate {
         ready = true
         let pending = waiters
         waiters.removeAll()
-        for completion in pending { completion(.success(())) }
+        for completion in pending {
+            let outcome: Result<Void, Error> = .success(())
+            completion(outcome)
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

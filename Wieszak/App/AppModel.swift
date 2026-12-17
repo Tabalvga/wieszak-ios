@@ -111,7 +111,7 @@ final class AppModel: ObservableObject {
     }
 
     func refreshFavourites() {
-        let result = store.feed(favourites: true, sort: "newest", limit: 2000, offset: 0)
+        let result = store.feed(sort: "newest", favourites: true, limit: 2000, offset: 0)
         favouriteItems = result.items
         counts = store.counts()
     }

@@ -376,6 +376,7 @@ struct DraftCard: View {
 }
 
 enum Flashcopy {
+    @MainActor
     static func copy(_ text: String, model: AppModel, message: String) {
         UIPasteboard.general.string = text
         model.showToast(message, "", kind: "info")

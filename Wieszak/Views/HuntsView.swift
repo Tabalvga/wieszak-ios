@@ -469,7 +469,7 @@ struct AddHuntView: View {
     }
 
     private func runPreview(allowAutoDetect: Bool) {
-        var url = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !url.isEmpty else {
             preview = nil
             previewError = ""
