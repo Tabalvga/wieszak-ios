@@ -127,12 +127,16 @@ jobs:
           run_limited 30 xcrun simctl boot "$UDID" || true
           run_limited 180 xcrun simctl bootstatus "$UDID" || true
           run_limited 60 xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/Wieszak.app || echo "install timeout/failed"
+          # Rozgrzewka: pierwsze uruchomienie po instalacji bywa wolniejsze (dyld cache), więc robimy je poza pętlą zrzutów.
+          run_limited 25 xcrun simctl launch "$UDID" pl.wieszak.app -wieszakDemo 1 -wieszakScreen today || echo "warmup launch failed"
+          sleep 8
+          xcrun simctl terminate "$UDID" pl.wieszak.app >/dev/null 2>&1 || true
           SCREENS="today hunts favourites finance drafts settings logs add-hunt item-detail"
           for screen in $SCREENS; do
             echo "=== Screen: $screen ==="
             xcrun simctl terminate "$UDID" pl.wieszak.app >/dev/null 2>&1 || true
             run_limited 25 xcrun simctl launch "$UDID" pl.wieszak.app -wieszakDemo 1 -wieszakScreen "$screen" && echo "launched $screen" || echo "launch failed $screen"
-            sleep 5
+            sleep 6
             run_limited 25 xcrun simctl io "$UDID" screenshot "screenshots/$screen.png" && echo "shot $screen" || echo "screenshot failed $screen"
           done
           ls -la screenshots

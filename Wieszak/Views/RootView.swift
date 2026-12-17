@@ -25,6 +25,7 @@ struct RootView: View {
                 .tag(4)
         }
         .tint(Theme.accent)
+        .environment(\.locale, Locale(identifier: "pl_PL"))
         .toastOverlay()
         .onAppear {
             guard !didSetup else { return }

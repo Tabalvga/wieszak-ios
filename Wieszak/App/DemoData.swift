@@ -31,7 +31,8 @@ enum DemoArt {
             let colors = [palette.0.cgColor, palette.1.cgColor] as CFArray
             let space = CGColorSpaceCreateDeviceRGB()
             if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 1]) {
-                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width * 0.3, y: size.height), options: [])
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width * 0.3, y: size.height),
+                                      options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             }
             // Delikatne tło: duże koło
             cg.setFillColor(UIColor(white: 1, alpha: 0.08).cgColor)

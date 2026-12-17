@@ -2,6 +2,16 @@
 
 Natywna aplikacja **SwiftUI** przenosząca desktopowy Wieszak (Python/FastAPI + SQLite + webowe UI) na iPhone'a. Kod źródłowy projektu Xcode jest generowany przez [XcodeGen](https://github.com/yonaskolb/XcodeGen) z pliku `project.yml`, a buildy (.ipa + testy + zrzuty z symulatora) wykonuje GitHub Actions na runnerze `macos-15` z Xcode 16.4.
 
+## Zrzuty ekranu
+
+| Dzisiaj | Polowania | Finanse |
+|---|---|---|
+| ![Dzisiaj](docs/screenshots/today.png) | ![Polowania](docs/screenshots/hunts.png) | ![Finanse](docs/screenshots/finance.png) |
+
+| Szkice | Ulubione | Szczegóły rzeczy |
+|---|---|---|
+| ![Szkice](docs/screenshots/drafts.png) | ![Ulubione](docs/screenshots/favourites.png) | ![Szczegóły](docs/screenshots/item-detail.png) |
+
 ## Co jest w aplikacji
 
 | Zakładka | Co robi |
