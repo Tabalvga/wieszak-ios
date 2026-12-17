@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,42 +42,26 @@ jobs:
 
       - name: Run unit tests
         run: |
-          set -o pipefail
-          xcodebuild test \
+          run_limited() {
+            local secs=$1; shift
+            "$@" & local pid=$!
+            ( sleep "$secs"; kill -9 "$pid" 2>/dev/null ) & local watcher=$!
+            wait "$pid"; local rc=$?
+            kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+            return $rc
+          }
+          run_limited 720 xcodebuild test \
             -project Wieszak.xcodeproj \
             -scheme Wieszak \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build \
-            | tee test.log | grep -E "Test Suite|Test Case|error:|warning: .*Wieszak|BUILD|TEST|Executed" | head -200
-
-      - name: Build simulator app
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -project Wieszak.xcodeproj \
-            -scheme Wieszak \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build-sim \
-            | tee build-sim.log | tail -20
-
-      - name: Capture simulator screenshots
-        run: |
-          set -e
-          UDID="${{ steps.sim.outputs.udid }}"
-          mkdir -p screenshots
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/Wieszak.app
-          SCREENS="today hunts favourites finance drafts settings logs add-hunt item-detail"
-          for screen in $SCREENS; do
-            echo "=== Screen: $screen ==="
-            xcrun simctl terminate "$UDID" pl.wieszak.app >/dev/null 2>&1 || true
-            xcrun simctl launch "$UDID" pl.wieszak.app -wieszakDemo 1 -wieszakScreen "$screen" || true
-            sleep 6
-            xcrun simctl io "$UDID" screenshot "screenshots/$screen.png" || true
-          done
-          ls -la screenshots
+            -derivedDataPath build > test.log 2>&1
+          RC=$?
+          grep -E "Test Suite|Test Case|error:|BUILD|TEST|Executed|failed" test.log | tail -140 || true
+          if [ $RC -ne 0 ]; then
+            echo "----- test.log (tail) -----"
+            tail -100 test.log
+          fi
+          exit $RC
 
       - name: Build unsigned IPA
         run: |
@@ -90,7 +74,8 @@ jobs:
             -archivePath build/Wieszak.xcarchive \
             -derivedDataPath build-archive \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" CODE_SIGN_ENTITLEMENTS="" \
-            | tee archive.log | tail -25
+            > archive.log 2>&1 || { tail -60 archive.log; exit 1; }
+          tail -8 archive.log
           rm -rf dist && mkdir -p dist/Payload
           cp -R build/Wieszak.xcarchive/Products/Applications/Wieszak.app dist/Payload/
           cd dist && zip -qry Wieszak-unsigned.ipa Payload
@@ -103,6 +88,44 @@ jobs:
           path: dist/Wieszak-unsigned.ipa
           if-no-files-found: error
 
+      - name: Build simulator app
+        run: |
+          xcodebuild build \
+            -project Wieszak.xcodeproj \
+            -scheme Wieszak \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim > build-sim.log 2>&1 || { tail -40 build-sim.log; exit 1; }
+          tail -3 build-sim.log
+
+      - name: Capture simulator screenshots
+        continue-on-error: true
+        run: |
+          set -u
+          run_limited() {
+            local secs=$1; shift
+            "$@" & local pid=$!
+            ( sleep "$secs"; kill -9 "$pid" 2>/dev/null ) & local watcher=$!
+            wait "$pid"; local rc=$?
+            kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+            return $rc
+          }
+          UDID="${{ steps.sim.outputs.udid }}"
+          mkdir -p screenshots
+          (open -a Simulator --args -CurrentDeviceUDID "$UDID" || true) 2>/dev/null || true
+          run_limited 30 xcrun simctl boot "$UDID" || true
+          run_limited 180 xcrun simctl bootstatus "$UDID" || true
+          run_limited 60 xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/Wieszak.app || echo "install timeout/failed"
+          SCREENS="today hunts favourites finance drafts settings logs add-hunt item-detail"
+          for screen in $SCREENS; do
+            echo "=== Screen: $screen ==="
+            xcrun simctl terminate "$UDID" pl.wieszak.app >/dev/null 2>&1 || true
+            run_limited 25 xcrun simctl launch "$UDID" pl.wieszak.app -wieszakDemo 1 -wieszakScreen "$screen" && echo "launched $screen" || echo "launch failed $screen"
+            sleep 5
+            run_limited 25 xcrun simctl io "$UDID" screenshot "screenshots/$screen.png" && echo "shot $screen" || echo "screenshot failed $screen"
+          done
+          ls -la screenshots
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -110,3 +133,14 @@ jobs:
           name: screenshots
           path: screenshots/
           if-no-files-found: warn
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            test.log
+            archive.log
+            build-sim.log
+          if-no-files-found: ignore
