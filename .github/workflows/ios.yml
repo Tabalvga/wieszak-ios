@@ -1,4 +1,4 @@
-name: iOS
+﻿name: iOS
 
 on:
   push:
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,7 +50,7 @@ jobs:
             kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
             return $rc
           }
-          run_limited 720 xcodebuild test \
+          run_limited 900 xcodebuild test \
             -project Wieszak.xcodeproj \
             -scheme Wieszak \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \

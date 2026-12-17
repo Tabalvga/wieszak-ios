@@ -80,7 +80,7 @@ enum ContentEngine {
 
     static func normalizeTags(_ value: Any?) -> String {
         var tags = cleanTags(value)
-        var seen = Set(tags.map { $0.lowercased() })
+        var seen = Set(tags.map { String($0.dropFirst()).lowercased() })
         let pool = (defaultTags + " " + extraTags).split(whereSeparator: { $0 == " " || $0 == "\n" })
         for rawToken in pool {
             if tags.count >= tagTarget { break }

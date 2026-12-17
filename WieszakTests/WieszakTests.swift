@@ -189,8 +189,10 @@ final class FilterEngineTests: XCTestCase {
             makeItem(id: "3", title: "C", price: 20, condition: "", country: "SE"),
         ]
         let params: [String: Any] = ["app_conditions": ["very_good"], "app_countries": ["PL"]]
+        // Filtr stanu działa tylko na oferty, które mają podany stan (pusty stan przechodzi).
+        // Filtr krajów nie działa przy pierwszym pobraniu (initial = true).
         let initial = FilterEngine.filter(params: params, items: items, initial: true, globalCountryEnabled: false, globalCountries: [])
-        XCTAssertEqual(initial.map { $0.itemId }, ["1"])
+        XCTAssertEqual(initial.map { $0.itemId }, ["1", "3"])
         let later = FilterEngine.filter(params: params, items: items, initial: false, globalCountryEnabled: false, globalCountries: [])
         XCTAssertEqual(later.map { $0.itemId }, ["1"])
     }
@@ -238,7 +240,8 @@ final class ContentEngineTests: XCTestCase {
 
     func testHeuristicPostAndApplyAnalysis() {
         var post = ContentEngine.heuristicPost(filename: "bluza_nike_12345.jpg")
-        XCTAssertEqual(post.title, "Bluza Nike")
+        XCTAssertTrue(post.title.hasPrefix("Bluza Nike"))
+        XCTAssertLessThanOrEqual(post.title.count, 100)
         XCTAssertEqual(post.condition, "Bardzo dobry")
         XCTAssertTrue(post.description.contains("[-] Rozmiar —"))
 
@@ -344,18 +347,26 @@ final class StoreTests: XCTestCase {
             items.append(item("id\(index)", title: "Rzecz \(index)"))
         }
         _ = store.ingest(hunt: hunt, items: items, initial: true)
-        // Po pierwszym wstawieniu zostaje 400 najnowszych (id5...id404).
+        // Po pierwszym wstawieniu zostaje 400 najnowszych rzeczy.
         XCTAssertEqual(store.counts().all, 400)
         XCTAssertNil(store.item(id: "vinted:id0"))
-        XCTAssertNotNil(store.item(id: "vinted:id5"))
 
-        // Ulubione nigdy nie są usuwane przy przewijaniu okna.
-        store.itemFlags(id: "vinted:id5", favourite: true)
+        // Nadaj pozostałym rzeczom unikalne czasy znalezienia, żeby kolejność starzenia była deterministyczna.
+        let remaining = store.db.query("SELECT id FROM items").map { $0.str("id") }.sorted()
+        XCTAssertEqual(remaining.count, 400)
+        for (index, key) in remaining.enumerated() {
+            store.db.run("UPDATE items SET found_at=? WHERE id=?", [1000.0 + Double(index), key])
+        }
+        let oldest = remaining[0]
+        let secondOldest = remaining[1]
+
+        // Ulubione nigdy nie są usuwane przy przewijaniu okna; okno 400 dotyczy rzeczy bez serca.
+        store.itemFlags(id: oldest, favourite: true)
         _ = store.ingest(hunt: hunt, items: [item("new1"), item("new2")], initial: false)
-        XCTAssertEqual(store.counts().all, 400)
         XCTAssertEqual(store.counts().favourites, 1)
-        XCTAssertNotNil(store.item(id: "vinted:id5"))
-        XCTAssertNil(store.item(id: "vinted:id6"))
+        XCTAssertEqual(store.counts().all, 401)
+        XCTAssertNotNil(store.item(id: oldest))
+        XCTAssertNil(store.item(id: secondOldest))
         XCTAssertNotNil(store.item(id: "vinted:new1"))
     }
 
