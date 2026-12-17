@@ -5,18 +5,34 @@ import UIKit
 /// OLX (Cloudflare) przepuszcza tylko prawdziwą przeglądarkę, więc zapytania do
 /// API wykonujemy wewnątrz ukrytego WKWebView załadowanego z `olx.pl` — tak samo,
 /// jak robi to frontend OLX (to samo origin, te same ciasteczka i TLS).
+///
+/// Uwaga: używamy zwykłego `evaluateJavaScript` + `WKScriptMessageHandler` zamiast
+/// `callAsyncJavaScript`, żeby nie ciągnąć Swift-overlay WebKit (`libswiftWebKit.dylib`),
+/// którego brakuje w symulatorze iOS 18.5 (błąd WebKit 293831).
 @MainActor
-final class OlxWebFetcher: NSObject, WKNavigationDelegate {
+final class OlxWebFetcher: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     static let shared = OlxWebFetcher()
 
     private var webView: WKWebView?
     private var ready = false
     private var isLoading = false
     private var waiters: [(Result<Void, Error>) -> Void] = []
+    private var pending: [String: CheckedContinuation<String, Error>] = [:]
+
+    private func jsString(_ value: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [value]),
+              let text = String(data: data, encoding: .utf8), text.count >= 2 else {
+            return "\"\""
+        }
+        return String(text.dropFirst().dropLast())
+    }
 
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        let controller = WKUserContentController()
+        controller.add(self, name: "olxFetch")
+        config.userContentController = controller
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
         view.navigationDelegate = self
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
@@ -53,17 +69,17 @@ final class OlxWebFetcher: NSObject, WKNavigationDelegate {
     private func failAll(_ error: Error) {
         isLoading = false
         ready = false
-        let pending = waiters
+        let queued = waiters
         waiters.removeAll()
-        pending.forEach { $0(.failure(error)) }
+        queued.forEach { $0(.failure(error)) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
         ready = true
-        let pending = waiters
+        let queued = waiters
         waiters.removeAll()
-        for completion in pending {
+        for completion in queued {
             let outcome: Result<Void, Error> = .success(())
             completion(outcome)
         }
@@ -87,6 +103,60 @@ final class OlxWebFetcher: NSObject, WKNavigationDelegate {
         failAll(WieszakError("OLX: proces przeglądarki został zamknięty.", kind: "network"))
     }
 
+    // MARK: - JS bridge
+
+    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "olxFetch", let jsonString = message.body as? String,
+              let data = jsonString.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let requestId = object["id"] as? String else { return }
+        Task { @MainActor [weak self] in
+            self?.finishFetch(requestId, result: .success(jsonString))
+        }
+    }
+
+    private func finishFetch(_ requestId: String, result: Result<String, Error>) {
+        guard let continuation = pending.removeValue(forKey: requestId) else { return }
+        continuation.resume(with: result)
+    }
+
+    private func runFetch(view: WKWebView, targetURL: String, timeout: TimeInterval) async throws -> String {
+        let requestId = UUID().uuidString
+        let script = """
+        (function() {
+          const requestId = \(jsString(requestId));
+          const url = \(jsString(targetURL));
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), \(Int(timeout * 1000)));
+          fetch(url, { method: 'GET', credentials: 'include', headers: { 'Accept': 'application/json, text/plain, */*' }, signal: controller.signal })
+            .then(async (response) => {
+              const text = await response.text();
+              clearTimeout(timer);
+              window.webkit.messageHandlers.olxFetch.postMessage(JSON.stringify({ id: requestId, status: response.status, text: text }));
+            })
+            .catch((error) => {
+              clearTimeout(timer);
+              window.webkit.messageHandlers.olxFetch.postMessage(JSON.stringify({ id: requestId, status: -1, text: String(error) }));
+            });
+        })();
+        """
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+            pending[requestId] = continuation
+            view.evaluateJavaScript(script) { [weak self] _, error in
+                if let error = error {
+                    Task { @MainActor in
+                        self?.finishFetch(requestId, result: .failure(WieszakError("OLX: błąd skryptu (\(error.localizedDescription)).", kind: "network")))
+                    }
+                }
+            }
+            Task { @MainActor [weak self] in
+                let nanoseconds = UInt64((timeout + 6) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                self?.finishFetch(requestId, result: .failure(WieszakError("OLX nie odpowiedział na czas.", kind: "network")))
+            }
+        }
+    }
+
     /// Wykonuje `fetch()` w kontekście strony olx.pl i zwraca ciało odpowiedzi.
     func fetchText(_ targetURL: String, timeout: TimeInterval = 25) async throws -> String {
         for attempt in 0..<2 {
@@ -94,23 +164,9 @@ final class OlxWebFetcher: NSObject, WKNavigationDelegate {
             guard let view = webView else {
                 throw WieszakError("OLX: brak WebView.", kind: "network")
             }
-            let script = """
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), \(Int(timeout * 1000)));
-            try {
-              const response = await fetch(url, { method: 'GET', credentials: 'include', headers: { 'Accept': 'application/json, text/plain, */*' }, signal: controller.signal });
-              const text = await response.text();
-              clearTimeout(timer);
-              return JSON.stringify({ status: response.status, text: text });
-            } catch (error) {
-              clearTimeout(timer);
-              return JSON.stringify({ status: -1, text: String(error) });
-            }
-            """
             do {
-                let value = try await view.callAsyncJavaScript(script, arguments: ["url": targetURL], in: nil, contentWorld: .page)
-                guard let jsonString = value as? String,
-                      let data = jsonString.data(using: .utf8),
+                let jsonString = try await runFetch(view: view, targetURL: targetURL, timeout: timeout)
+                guard let data = jsonString.data(using: .utf8),
                       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                     throw WieszakError("OLX nie zwrócił poprawnej odpowiedzi.", kind: "changed")
                 }
@@ -127,13 +183,12 @@ final class OlxWebFetcher: NSObject, WKNavigationDelegate {
                 if status == -1 { throw WieszakError("Błąd sieci OLX: \(text)", kind: "network") }
                 throw WieszakError("OLX odpowiedział \(status): \(String(text.prefix(160)))", kind: "error", status: status)
             } catch let error as WieszakError {
-                throw error
-            } catch {
-                ready = false
-                if attempt == 1 {
-                    throw WieszakError("OLX: nie udało się wykonać zapytania (\(error.localizedDescription)).", kind: "network")
+                if attempt == 0 && error.kind == "network" {
+                    ready = false
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    continue
                 }
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                throw error
             }
         }
         throw WieszakError("OLX nie odpowiedział.", kind: "network")
@@ -195,10 +250,7 @@ enum OlxItemParser {
         let rawTitle = JSONValue.string(ad["title"])
         let title = rawTitle.isEmpty ? "Bez tytułu" : rawTitle
         let user = ad["user"] as? [String: Any] ?? [:]
-        var sellerId = ""
-        if let uid = user["id"] {
-            sellerId = JSONValue.string(uid)
-        }
+        let sellerId = user["id"] != nil ? JSONValue.string(user["id"]) : ""
         let description = JSONValue.string(ad["description"])
         let listed = parseTime(ad["created_time"]) ?? parseTime(ad["last_refresh_time"])
         let itemId = String(idInt)
