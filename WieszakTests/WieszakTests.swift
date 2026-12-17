@@ -129,7 +129,7 @@ final class OlxParserTests: XCTestCase {
     func testPreviewDetectsPlatformAndDuplicate() throws {
         let existing = SearchHunt(id: "olx-1", platform: "olx", name: "Nike shirt under 5 PLN", url: "https://www.olx.pl/oferty/q-nike-shirt/?search%5Bfilter_float_price%3Ato%5D=5", enabled: true, intervalS: 10, created: 0, params: [:], lastCheck: nil, lastStatus: "ok", lastError: "", hits: 0, currentHits: 0, initialDone: true, forceCheck: false)
         let url = "https://www.olx.pl/oferty/q-nike-shirt/?search%5Bfilter_float_price%3Ato%5D=5"
-        let preview = try HuntLogic.preview(url: url, existing: existing)
+        let preview = try HuntLogic.preview(url: url, existing: [existing])
         XCTAssertEqual(preview.platform, "olx")
         XCTAssertEqual(preview.duplicateName, "Nike shirt under 5 PLN")
         XCTAssertEqual(preview.suggestedName, "OLX · nike shirt")
