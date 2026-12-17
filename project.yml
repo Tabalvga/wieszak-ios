@@ -40,6 +40,7 @@ targets:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
     dependencies:
       - sdk: libsqlite3.tbd
+      - sdk: WebKit.framework
     info:
       path: Wieszak/Info.plist
       properties:
